@@ -1,7 +1,7 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen } = require('electron');
 const path = require('path');
 
-app.setAppUserModelId('com.windget.pomodoro');
+app.setAppUserModelId('com.windget.app');
 if (!app.requestSingleInstanceLock()) app.quit();
 
 let win, tray;
@@ -30,9 +30,10 @@ function animateTo(w, h, animate = true) {
 
 function createWindow() {
   win = new BrowserWindow({
-    ...dockBounds(250, 36),
+    ...dockBounds(300, 40),
     frame: false, transparent: true, resizable: false, maximizable: false,
-    fullscreenable: false, hasShadow: false, alwaysOnTop: true, skipTaskbar: false,
+    // Sem botão na barra de tarefas: o app vive só na bandeja do sistema (ícone perto do relógio).
+    fullscreenable: false, hasShadow: false, alwaysOnTop: true, skipTaskbar: true,
     backgroundColor: '#00000000',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
   });
@@ -69,15 +70,13 @@ app.whenReady().then(() => {
   ipcMain.on('attention', () => {
     if (!win.isVisible()) win.showInactive();
     win.setAlwaysOnTop(true, 'screen-saver');
-    win.flashFrame(true);
     setTimeout(() => {
-      if (win && !win.isDestroyed()) { win.flashFrame(false); win.setAlwaysOnTop(alwaysOnTop, 'floating'); }
+      if (win && !win.isDestroyed()) win.setAlwaysOnTop(alwaysOnTop, 'floating');
     }, 6000);
   });
   ipcMain.on('icon', (_e, dataUrl, tip) => {
     const img = nativeImage.createFromDataURL(dataUrl);
     tray.setImage(img.resize({ width: 16, height: 16 }));
-    win.setIcon(img);
     if (tip) tray.setToolTip(tip.slice(0, 120));
   });
 });

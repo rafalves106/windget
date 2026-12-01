@@ -9,7 +9,7 @@
     "dist": "electron-builder --win nsis --x64"
   },
   "build": {
-    "appId": "com.windget.pomodoro",
+    "appId": "com.windget.app",
     "productName": "Windget",
     "artifactName": "Windget-${version}.${ext}",
     "directories": {
