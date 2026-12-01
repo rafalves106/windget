@@ -58,13 +58,43 @@
 
   let cfg = load(CFG_KEY, DEFAULT_CFG);
   if (!Array.isArray(cfg.tasks) || !cfg.tasks.length) cfg = clone(DEFAULT_CFG);
+  const newId = () => Math.random().toString(36).slice(2, 10);
+  cfg.tasks.forEach(t => { if (!t.id) t.id = newId(); });
   cfg.lunch = Object.assign({}, DEFAULT_CFG.lunch, cfg.lunch);
   let ui = Object.assign(clone(DEFAULT_UI), load(UI_KEY, DEFAULT_UI));
 
   // ---------- Estado do timer ----------
   let segs, slots, st;
+  let parked = {};   // progresso (s) de tarefas "estacionadas" por uma reordenação, por id
+
+  // Segundos já feitos de cada tarefa (por id), antes de uma reordenação.
+  function snapshotElapsed() {
+    const cur = segs[st.idx] ? segs[st.idx].task : -1, out = {};
+    cfg.tasks.forEach((t, i) => {
+      const slot = slots[i]; if (!slot) return;
+      out[t.id] = st.phase === 'done' || i < cur ? slot : i === cur ? taskProgress(i) : (parked[t.id] || 0);
+    });
+    return { out, curId: cfg.tasks[cur] && cfg.tasks[cur].id, phase: st.phase };
+  }
+  // Reconstrói o timer na nova ordem, continuando da primeira tarefa incompleta; as demais mantêm o progresso.
+  function restoreAfterReorder(snap) {
+    segs = Timeline.build(cfg); slots = Timeline.taskSlots(segs); parked = {};
+    const el = i => snap.out[cfg.tasks[i].id] || 0;
+    const target = cfg.tasks.findIndex((t, i) => slots[i] && el(i) < slots[i]);
+    if (target < 0) { st = { idx: Math.max(0, segs.length - 1), left: 0, phase: 'done' }; return; }
+    cfg.tasks.forEach((t, i) => { if (slots[i] && i !== target && el(i) > 0 && el(i) < slots[i]) parked[t.id] = el(i); });
+    let e = el(target), idx = segs.findIndex(x => x.task === target), left = 0;
+    for (; idx < segs.length && segs[idx].task === target; idx++) {
+      if (e < segs[idx].dur) { left = segs[idx].dur - e; break; }
+      e -= segs[idx].dur;
+    }
+    const same = cfg.tasks[target].id === snap.curId;
+    const phase = same && snap.phase !== 'waiting' && snap.phase !== 'done' ? snap.phase : (el(target) === 0 && snap.phase === 'idle' ? 'idle' : 'paused');
+    st = { idx, left, phase };
+  }
 
   function resetTimer() {
+    parked = {};
     segs = Timeline.build(cfg);
     slots = Timeline.taskSlots(segs);
     st = { idx: 0, left: segs.length ? segs[0].dur : 0, phase: segs.length ? 'idle' : 'done' };
@@ -612,6 +642,7 @@
     draft.totalMin = total;
     if (!(total >= 1)) { $('pctHint').textContent = 'Informe um tempo total válido (≥ 1 min).'; $('pctHint').classList.add('warn'); return; }
     const clean = draft.tasks.map((t, i) => ({
+      id: t.id || newId(),
       name: (t.name || '').trim() || `Tarefa ${i + 1}`,
       pct: Math.max(0, Number(t.pct) || 0),
       workMin: Math.max(0, Number(t.workMin) || 0),
@@ -623,12 +654,16 @@
       start: /^\d{1,2}:\d{2}$/.test($('lunchStart').value) ? $('lunchStart').value : '12:00',
       durMin: Math.max(0, Number($('lunchDur').value) || 0)
     };
-    const planChanged = JSON.stringify({ totalMin: cfg.totalMin, tasks: cfg.tasks }) !== JSON.stringify({ totalMin: total, tasks: clean });
+    const planKey = (tt, tot) => JSON.stringify({ totalMin: tot, tasks: tt.slice().sort((a, b) => (a.id < b.id ? -1 : 1)) });
+    const planChanged = planKey(cfg.tasks, cfg.totalMin) !== planKey(clean, total);
+    const reordered = !planChanged && cfg.tasks.some((t, i) => t.id !== clean[i].id);
+    const snap = reordered ? snapshotElapsed() : null;
     const lunchChanged = JSON.stringify(cfg.lunch) !== JSON.stringify(lunch);
     cfg = { totalMin: total, tasks: clean, lunch };
     save(CFG_KEY, cfg);
     if (lunchChanged) { dayOv = {}; save(LUNCH_DAY_KEY, dayOv); }   // novo padrão vale já hoje
     if (planChanged) resetTimer();                                  // só mexer no almoço não zera o timer
+    else if (reordered) restoreAfterReorder(snap);                  // só reordenar mantém o progresso de cada tarefa
     checkLunch();
     closeEditor();
     render();
@@ -640,7 +675,7 @@
   $('btnReset').addEventListener('click', () => { resetTimer(); render(); });
   $('btnEdit').addEventListener('click', () => (editing ? closeEditor() : openEditor()));
   $('btnAdd').addEventListener('click', () => {
-    draft.tasks.push({ name: `Tarefa ${draft.tasks.length + 1}`, pct: 0, workMin: 50, breakMin: 10 });
+    draft.tasks.push({ id: newId(), name: `Tarefa ${draft.tasks.length + 1}`, pct: 0, workMin: 50, breakMin: 10 });
     renderRows(); applySize();
     $('editor').scrollTop = $('editor').scrollHeight;
   });
