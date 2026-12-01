@@ -1,0 +1,54 @@
+{
+  "name": "windget",
+  "version": "1.0.0",
+  "description": "Widget flutuante de pomodoro com tarefas, plano do dia e almoço, preso no topo da tela (Windows)",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node src/timeline.test.js",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "build": {
+    "appId": "com.windget.pomodoro",
+    "productName": "Windget",
+    "artifactName": "Windget-${version}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "!src/**/*.test.js",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "shortcutName": "Windget"
+    }
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "overrides": {
+    "minimatch@^10.2.5": "11.0.9",
+    "minimatch@^9.0.3": "11.0.9"
+  },
+  "private": true
+}

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Windget</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="card" class="collapsed" data-state="idle">
+  <div id="pill">
+    <span id="badge" class="ic" aria-hidden="true"></span>
+    <span id="title"><span id="titleMain">Windget</span><span id="titleTail" class="tl"></span></span>
+    <span id="pillTime">00:00</span>
+    <span id="tools">
+      <button id="btnEdit" class="icon-btn" title="Tarefas e configurações" aria-label="Tarefas e configurações"><i class="ic" data-ic="edit"></i></button>
+    </span>
+  </div>
+
+  <div id="view">
+    <div id="timeBlock">
+      <div id="phase">Pronto</div>
+      <div id="time">00:00</div>
+    </div>
+    <div id="sub" hidden></div>
+    <div id="next" hidden></div>
+
+    <div id="progBlock">
+      <div class="progress"><div id="pTask"></div></div>
+      <div class="plabels"><span id="lblEl">0 min</span><span id="lblTot"></span></div>
+    </div>
+
+    <div id="plan">
+      <div class="plan-head"><span class="mini">Plano</span><span id="planSum"></span></div>
+      <div id="planSegs" class="segs"></div>
+      <div id="planDur" class="durs"></div>
+    </div>
+
+    <div id="lunchRow" hidden>
+      <div class="lhead">
+        <span id="lunchTxt"></span>
+        <button id="lToggle" class="chip" aria-expanded="false" title="Ajustar o almoço de hoje"><span>Ajustar</span><i class="ic" data-ic="chevron"></i></button>
+      </div>
+      <div id="lunchCtl" hidden>
+        <div class="lctl">
+          <span class="lg"><em>Início</em>
+            <button class="chip" data-l="-15,0" title="Adiantar o início em 15 min (só hoje)">−15</button>
+            <button class="chip" data-l="15,0" title="Atrasar o início em 15 min (só hoje)">+15</button>
+          </span>
+          <span class="lg"><em>Duração</em>
+            <button class="chip" data-l="0,-15" title="Encurtar 15 min (só hoje)">−15</button>
+            <button class="chip" data-l="0,15" title="Estender 15 min (só hoje)">+15</button>
+          </span>
+        </div>
+        <div class="lctl2">
+          <button id="lNow" class="chip" title="Começar o almoço agora (só hoje)">Começar agora</button>
+          <button id="lReset" class="chip" title="Voltar ao horário padrão de hoje"><i class="ic" data-ic="reset"></i>Padrão</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="controls">
+      <button id="btnReset" class="icon-btn lg-btn" title="Reiniciar tudo" aria-label="Reiniciar tudo"><i class="ic" data-ic="reset"></i></button>
+      <button id="btnMain" class="primary"><i class="ic" data-ic="play"></i><span>Iniciar</span></button>
+      <button id="btnSkip" class="icon-btn lg-btn" title="Pular etapa atual" aria-label="Pular etapa atual"><i class="ic" data-ic="skip"></i></button>
+    </div>
+  </div>
+
+  <div id="editor" hidden>
+    <div class="sect">Plano</div>
+    <label class="row">Tempo total
+      <span class="unit"><input id="totalMin" type="number" min="1" step="5"><small>min</small></span>
+    </label>
+
+    <div class="prev">
+      <div class="prev-head"><span class="mini">Prévia do dia</span><span id="prevSum"></span></div>
+      <div id="prevBar"></div>
+    </div>
+
+    <div class="hdr"><span></span><span>Tarefa</span><span>%</span><span>Foco</span><span>Desc.</span><span>Tempo</span><span></span></div>
+    <div id="taskList"></div>
+    <div class="hint" id="pctHint"></div>
+    <button id="btnAdd" class="ghost"><i class="ic" data-ic="plus"></i>Nova tarefa</button>
+
+    <div class="sect">Almoço</div>
+    <label class="row chk"><input id="lunchOn" type="checkbox"> Pausar o plano no horário do almoço</label>
+    <label class="row">Início e duração
+      <span class="pair"><input id="lunchStart" type="time"><span class="unit"><input id="lunchDur" type="number" min="0" step="5"><small>min</small></span></span>
+    </label>
+
+    <div class="sect">Janela</div>
+    <label class="row">Opacidade
+      <span class="slider"><input id="opacity" type="range" min="40" max="100" step="5"><output id="opVal">100%</output></span>
+    </label>
+    <label class="row chk"><input id="onTop" type="checkbox"> Manter sempre no topo</label>
+
+    <div class="actions">
+      <button id="btnCancel">Cancelar</button>
+      <button id="btnSave" class="primary">Salvar e reiniciar</button>
+    </div>
+  </div>
+
+  <div id="thin"><div id="thinSegs" class="segs"></div></div>
+</div>
+<script src="timeline.js"></script>
+<script src="renderer.js"></script>
+</body>
+</html>
