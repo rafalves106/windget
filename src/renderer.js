@@ -564,6 +564,9 @@
         draft.tasks.splice(i, 1); renderRows(); applySize();
       });
       const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = TASK_COLORS[i % TASK_COLORS.length];
+      dot.title = 'Arraste para mudar a ordem';
+      row.dataset.i = i;
+      dot.addEventListener('pointerdown', e => startDrag(e, row, dot));
       row.append(
         dot,
         mk('text', t.name, 'name', { placeholder: 'Nome', maxLength: 40 }),
@@ -576,6 +579,32 @@
       list.append(row);
     });
     updateHint();
+  }
+
+  // Arrastar pela bolinha de cor reordena as tarefas (a ordem do plano segue a ordem da lista).
+  function startDrag(e, row, dot) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const list = $('taskList');
+    dot.setPointerCapture(e.pointerId);
+    row.classList.add('dragging');
+    const move = ev => {
+      const rows = [...list.children].filter(r => r !== row);
+      const next = rows.find(r => { const b = r.getBoundingClientRect(); return ev.clientY < b.top + b.height / 2; });
+      if (next) { if (row.nextSibling !== next) list.insertBefore(row, next); }
+      else if (list.lastChild !== row) list.append(row);
+    };
+    const end = () => {
+      dot.removeEventListener('pointermove', move);
+      dot.removeEventListener('pointerup', end);
+      dot.removeEventListener('pointercancel', end);
+      const order = [...list.children].map(r => Number(r.dataset.i));
+      if (order.some((v, k) => v !== k)) draft.tasks = order.map(k => draft.tasks[k]);
+      renderRows();
+    };
+    dot.addEventListener('pointermove', move);
+    dot.addEventListener('pointerup', end);
+    dot.addEventListener('pointercancel', end);
   }
 
   function saveEditor() {

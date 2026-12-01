@@ -155,7 +155,10 @@ button.primary:hover { background: var(--btn-bg); filter: brightness(1.08); }
 .hdr { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--fg-3); margin: 0 0 4px; }
 .hdr span:nth-child(n+3):nth-child(-n+6) { text-align: center; }
 .trow { margin-bottom: 5px; }
-.dot { width: 8px; height: 8px; border-radius: 50%; }
+.dot { width: 8px; height: 8px; border-radius: 50%; cursor: grab; position: relative; touch-action: none; }
+.dot::after { content: ''; position: absolute; inset: -9px -7px; }
+.trow.dragging { opacity: .7; }
+.trow.dragging .dot { cursor: grabbing; }
 .tm { text-align: center; font-size: 11px; font-weight: 500; color: var(--fg-2); font-variant-numeric: tabular-nums; }
 input[type=text], input[type=number], input[type=time] { width: 100%; min-width: 0; height: 30px; background: var(--field); border: 1px solid var(--line); color: var(--fg); border-radius: 9px; padding: 0 8px; font: inherit; user-select: text; cursor: text; color-scheme: dark; }
 .trow input[type=number] { text-align: center; padding: 0 4px; }
