@@ -100,6 +100,20 @@
     st = { idx: 0, left: segs.length ? segs[0].dur : 0, phase: segs.length ? 'idle' : 'done' };
   }
 
+  // ---------- Timer persistente (sobrevive a fechar o app, reiniciar o PC e atualizar) ----------
+  const TIMER_KEY = 'windget.timer';
+  const planSig = () => JSON.stringify({ totalMin: cfg.totalMin, tasks: cfg.tasks });
+  function saveTimer() {
+    save(TIMER_KEY, { sig: planSig(), idx: st.idx, left: st.left, phase: st.phase, parked });
+  }
+  function restoreTimer() {
+    const t = load(TIMER_KEY, {});
+    if (t.sig !== planSig() || !(t.idx >= 0 && t.idx < segs.length) || !(t.left >= 0)) return;
+    if (t.phase === 'idle' || t.phase === 'paused' || t.phase === 'waiting' || t.phase === 'done') st = { idx: t.idx, left: t.left, phase: t.phase };
+    else if (t.phase === 'running') st = { idx: t.idx, left: t.left, phase: 'paused' };   // app fechou rodando: volta pausado
+    if (t.parked && typeof t.parked === 'object') parked = t.parked;
+  }
+
   const taskName = i => (cfg.tasks[i] && cfg.tasks[i].name.trim()) || ('Tarefa ' + (i + 1));
   const fmt = s => {
     s = Math.max(0, Math.ceil(s));
@@ -451,6 +465,7 @@
     renderPlan(st.phase === 'done' ? -1 : (seg ? seg.task : -1));
     updateLunchRow();
     fitPanel();
+    saveTimer();
 
     const tip = `${phase} — ${st.phase === 'done' && !lunchActive ? '' : fmt(shown) + ' · '}${sub}`;
     document.title = tip;
@@ -698,6 +713,7 @@
   // ---------- Início ----------
   mountIcons();
   resetTimer();
+  restoreTimer();
   window.windget.setOpacity(ui.opacity / 100);
   window.windget.setOnTop(ui.onTop);
   applySize(false);

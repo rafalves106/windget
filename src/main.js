@@ -1,5 +1,6 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen } = require('electron');
 const path = require('path');
+const { autoUpdater } = require('electron-updater');
 
 app.setAppUserModelId('com.windget.app');
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -46,10 +47,44 @@ function toggleWindow() {
   if (win.isVisible()) win.hide(); else { win.show(); win.focus(); }
 }
 
+// ---------- Atualização automática (Releases do GitHub) ----------
+// Baixa sozinho em segundo plano e instala quando o app é fechado; o timer é salvo em disco e retoma depois.
+let updateState = 'idle';   // idle | checking | downloading | ready | none | error
+let updateVersion = '';
+function setUpdate(state, version) {
+  updateState = state; if (version) updateVersion = version;
+  if (tray) tray.setContextMenu(buildMenu());
+}
+function checkForUpdates() {
+  if (!app.isPackaged || updateState === 'checking' || updateState === 'downloading' || updateState === 'ready') return;
+  setUpdate('checking');
+  autoUpdater.checkForUpdates().catch(() => setUpdate('error'));
+}
+function initUpdater() {
+  if (!app.isPackaged) return;
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('update-available', info => setUpdate('downloading', info.version));
+  autoUpdater.on('update-not-available', () => setUpdate('none'));
+  autoUpdater.on('update-downloaded', info => setUpdate('ready', info.version));
+  autoUpdater.on('error', () => setUpdate('error'));
+  setTimeout(checkForUpdates, 15000);
+  setInterval(checkForUpdates, 4 * 60 * 60 * 1000);
+}
+function updateMenuItem() {
+  if (updateState === 'ready') return { label: `Reiniciar para atualizar (v${updateVersion})`, click: () => autoUpdater.quitAndInstall() };
+  if (updateState === 'downloading') return { label: `Baixando v${updateVersion}…`, enabled: false };
+  if (updateState === 'checking') return { label: 'Verificando atualizações…', enabled: false };
+  return { label: updateState === 'none' ? 'Windget está atualizado' : updateState === 'error' ? 'Falha ao verificar — tentar de novo' : 'Verificar atualizações', enabled: app.isPackaged, click: checkForUpdates };
+}
+
 function buildMenu() {
   return Menu.buildFromTemplate([
     { label: 'Mostrar / ocultar', click: toggleWindow },
     { label: 'Sempre no topo', type: 'checkbox', checked: alwaysOnTop, click: i => { alwaysOnTop = i.checked; win.setAlwaysOnTop(alwaysOnTop, 'floating'); win.webContents.send('ontop', alwaysOnTop); } },
+    { type: 'separator' },
+    updateMenuItem(),
+    { label: `Versão ${app.getVersion()}`, enabled: false },
     { type: 'separator' },
     { label: 'Sair', click: () => app.quit() }
   ]);
@@ -61,6 +96,7 @@ app.whenReady().then(() => {
   tray.setToolTip('Windget');
   tray.setContextMenu(buildMenu());
   tray.on('click', toggleWindow);
+  initUpdater();
 
   ipcMain.on('resize', (_e, w, h, animate) => animateTo(Math.round(w), Math.round(h), animate !== false));
   ipcMain.on('opacity', (_e, v) => { if (win) win.setOpacity(Math.min(1, Math.max(0.3, Number(v) || 1))); });
