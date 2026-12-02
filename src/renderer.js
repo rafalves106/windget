@@ -6,7 +6,8 @@
   const COLLAPSED = { w: 300, h: 40 };
   const EXPANDED = { w: 320, h: 320 };   // altura real é medida do conteúdo (ver panelHeight)
   const TASK_COLORS = ['#cf3d4a', '#7b6be0', '#2a9d6a', '#e08a2e', '#2a8fd0', '#c24a9e'];
-  const EDITOR_W = 420;
+  const EDITOR_W = 360, EDITOR_H = 560;
+  const PAGE = 3;   // itens por página nas listas: nada rola, o resto vai para a próxima página
 
   // Conjunto único de ícones de traço (viewBox 24, stroke 2), usado na interface e na bandeja.
   const ICONS = {
@@ -24,7 +25,14 @@
     minus: 'M5 12h14',
     plus: 'M12 5v14 M5 12h14',
     x: 'M18 6L6 18 M6 6l12 12',
-    chevron: 'M6 9l6 6 6-6'
+    chevron: 'M6 9l6 6 6-6',
+    chevR: 'M9 6l6 6-6 6',
+    chevL: 'M15 18l-6-6 6-6',
+    trash: 'M3 6h18 M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6',
+    repeat: 'M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3',
+    sun: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4',
+    pin: 'M12 17v5 M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9a2 2 0 0 1-1.1-1.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
+    calendar: 'M8 2v4 M16 2v4 M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M3 10h18'
   };
   function svgNode(name) {
     const ns = 'http://www.w3.org/2000/svg';
@@ -42,7 +50,8 @@
       { name: 'Tarefa 1', pct: 30, workMin: 50, breakMin: 10 },
       { name: 'Tarefa 2', pct: 70, workMin: 50, breakMin: 10 }
     ],
-    lunch: { enabled: true, start: '12:00', durMin: 60 }
+    lunch: { enabled: true, start: '12:00', durMin: 60 },
+    events: []   // agendas recorrentes: { id, name, start: 'HH:MM', durMin, days: [0-6], every: 1|2|3|'m', ref: 'AAAA-MM-DD' }
   };
   const DEFAULT_UI = { opacity: 100, onTop: true };
 
@@ -61,6 +70,8 @@
   const newId = () => Math.random().toString(36).slice(2, 10);
   cfg.tasks.forEach(t => { if (!t.id) t.id = newId(); });
   cfg.lunch = Object.assign({}, DEFAULT_CFG.lunch, cfg.lunch);
+  cfg.events = Array.isArray(cfg.events) ? cfg.events : [];
+  cfg.events.forEach(e => { if (!e.id) e.id = newId(); if (!e.every) e.every = 1; });
   let ui = Object.assign(clone(DEFAULT_UI), load(UI_KEY, DEFAULT_UI));
 
   // ---------- Estado do timer ----------
@@ -225,6 +236,153 @@
     }
   }
 
+  // ---------- Agendas recorrentes (sem foco: pausam o plano no horário, como o almoço) ----------
+  const DAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+  const DAY_NAMES = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  const evName = e => (e.name || '').trim() || 'Agenda';
+  const evDismissed = {};   // `${id}|${dia}` encerradas manualmente hoje
+  let eventActive = null;   // { id, name, endSec }
+
+  const dayNum = (y, m, d) => Math.round(Date.UTC(y, m, d) / 86400000);
+  const isoToday = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+  // A agenda cai hoje? Semanal/quinzenal/etc.: nos dias marcados, a cada N semanas contadas da semana de `ref`.
+  // Mensal: no mesmo dia do mês de `ref` (em meses curtos, no último dia).
+  function occursOn(e, now) {
+    const dow = now.getDay();
+    const [ry, rm, rd] = String(e.ref || '').split('-').map(Number);
+    const hasRef = ry > 0 && rm >= 1 && rd >= 1;
+    const today = dayNum(now.getFullYear(), now.getMonth(), now.getDate());
+    const ref = hasRef ? dayNum(ry, rm - 1, rd) : today;
+    if (today < ref) return false;
+    if (e.every === 'm') {
+      const last = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      return now.getDate() === Math.min(rd || now.getDate(), last);
+    }
+    if (!Array.isArray(e.days) || !e.days.includes(dow)) return false;
+    const n = Number(e.every) || 1;
+    if (n === 1) return true;
+    const monday = x => x - ((new Date(x * 86400000).getUTCDay() + 6) % 7);
+    return Math.round((monday(today) - monday(ref)) / 7) % n === 0;
+  }
+
+  function eventsToday() {
+    const out = [];
+    cfg.events.forEach(e => {
+      const dur = Math.max(0, Number(e.durMin) || 0);
+      if (e.enabled === false || !dur || !occursOn(e, new Date())) return;
+      const [h, m] = String(e.start).split(':').map(Number);
+      const startSec = ((h || 0) * 60 + (m || 0)) * 60;
+      out.push({ id: e.id, name: evName(e), startSec, endSec: startSec + dur * 60 });
+    });
+    return out.sort((a, b) => a.startSec - b.startSec);
+  }
+  const evKey = id => `${id}|${todayKey()}`;
+
+  function checkEvents() {
+    const n = nowSec();
+    const cur = eventsToday().find(e => n >= e.startSec && n < e.endSec && !evDismissed[evKey(e.id)]) || null;
+    if (cur && (!eventActive || eventActive.id !== cur.id)) {
+      eventActive = cur;
+      if (st.phase === 'running') st.phase = 'paused';
+      announce('event', `${cur.name} 📅`, `Até às ${hhmm(cur.endSec)}`);
+    } else if (!cur && eventActive) {
+      const name = eventActive.name;
+      eventActive = null;
+      announce('eventEnd', `Fim: ${name}`, 'Pronto para retomar o plano');
+    }
+  }
+  function endEventNow() {
+    if (!eventActive) return;
+    evDismissed[evKey(eventActive.id)] = true;
+    checkEvents(); render();
+  }
+  const WD = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const MON = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  const fmtDur = min => (min >= 60 ? fmtH(min * 60) : `${Math.round(min)} min`);
+  function daysLabel(days) {
+    const d = [...new Set(days)].sort();
+    if (d.length === 7) return 'Todo dia';
+    if (d.join() === '1,2,3,4,5') return 'Seg–Sex';
+    return d.length ? d.map(i => WD[i]).join(', ') : 'nenhum dia';
+  }
+  const refDay = e => Number(String(e.ref || '').split('-')[2]) || new Date().getDate();
+  function evFreq(e) {
+    if (e.every === 'm') return `Todo dia ${refDay(e)}`;
+    const days = daysLabel(e.days || []);
+    return Number(e.every) > 1 ? `A cada ${e.every} sem. · ${days}` : days;
+  }
+  const evSummary = e => `${evFreq(e)} · ${e.start} · ${fmtDur(Number(e.durMin) || 0)}`;
+  function nextDates(e, n) {
+    const out = [], d = new Date();
+    d.setHours(12, 0, 0, 0);
+    for (let k = 0; k < 800 && out.length < n; k++) { if (occursOn(e, d)) out.push(new Date(d)); d.setDate(d.getDate() + 1); }
+    return out;
+  }
+
+  // O que vem hoje: "agora" (tarefa, almoço ou agenda) e os próximos compromissos de relógio.
+  function dayItems() {
+    const n = nowSec(), L = lunchToday();
+    let now;
+    if (lunchActive && L) now = { time: 'agora', name: 'Almoço', sub: `Volta às ${hhmm(L.endSec)}`, tint: 'lunch', ic: 'utensils', chip: fmtDur(L.dur) };
+    else if (eventActive) now = { time: 'agora', name: eventActive.name, sub: `Até às ${hhmm(eventActive.endSec)}`, tint: 'event', ic: 'calendar', chip: fmtDur((eventActive.endSec - eventActive.startSec) / 60) };
+    else if (st.phase === 'done') now = { time: 'agora', name: 'Plano concluído', sub: `${cfg.tasks.length} ${cfg.tasks.length > 1 ? 'tarefas' : 'tarefa'}`, tint: 'focus', ic: 'check', chip: fmtH(segs.reduce((x, y) => x + y.dur, 0)) };
+    else {
+      const seg = segs[st.idx], lab = seg.type === 'break' ? 'Descanso' : 'Foco';
+      const sub = st.phase === 'idle' ? `Pronto · ${seg.task + 1} de ${cfg.tasks.length}`
+        : st.phase === 'waiting' ? 'Aguardando você iniciar'
+        : `${lab}${st.phase === 'paused' ? ' · pausado' : ''} · ${fmtMin(st.left)}`;
+      now = { time: 'agora', name: taskName(seg.task), sub, tint: 'focus', ic: 'target', chip: fmtH(slots[seg.task]) };
+    }
+    const later = [];
+    if (L && L.dur > 0 && !lunchActive && L.endSec > n) later.push({ t: L.startSec, time: hhmm(L.startSec), name: 'Almoço', sub: L.over ? 'Ajustado para hoje' : 'Todos os dias', tint: 'lunch', ic: 'utensils', chip: fmtDur(L.dur) });
+    eventsToday().forEach(e => {
+      if (e.endSec <= n || evDismissed[evKey(e.id)] || (eventActive && eventActive.id === e.id)) return;
+      const src = cfg.events.find(x => x.id === e.id);
+      later.push({ t: e.startSec, time: hhmm(e.startSec), name: e.name, sub: src ? evFreq(src) : '', tint: 'event', ic: 'calendar', chip: fmtDur((e.endSec - e.startSec) / 60) });
+    });
+    later.sort((x, y) => x.t - y.t);
+    return { now, later };
+  }
+
+  // Home: uma linha com o próximo compromisso; tocar abre o dia.
+  function updateNextRow() {
+    const { later } = dayItems(), row = $('nextRow'), next = later[0];
+    row.hidden = !next;
+    if (!next) return;
+    const k = JSON.stringify([next.name, next.time, later.length]);
+    if (row.dataset.k === k) return;
+    row.dataset.k = k;
+    const more = later.length - 1, kids = [svgIcon(next.ic), el('b', null, next.name), el('span', 'when', next.time), el('span', 'sp')];
+    if (more > 0) kids.push(el('span', 'chip', `+${more} hoje`));
+    kids.push(svgIcon('chevR'));
+    row.replaceChildren(...kids);
+  }
+
+  function dayItem(it, isNow) {
+    const r = el('div', 'ditem' + (isNow ? ' now' : ''));
+    const card = el('div', 'dcard'), ico = el('span', 'dico t-' + it.tint), tx = el('div', 'dtxt');
+    ico.append(svgIcon(it.ic)); tx.append(el('b', null, it.name), el('small', null, it.sub));
+    card.append(ico, tx, el('span', 'chip', it.chip));
+    r.append(el('time', null, it.time), card);
+    return r;
+  }
+  function renderDay() {
+    const { now, later } = dayItems();
+    const pages = Math.max(1, Math.ceil(later.length / PAGE));
+    pg.day = Math.min(pg.day, pages - 1);
+    const key = JSON.stringify([now, later, pg.day]);
+    if ($('day').dataset.k === key) return;
+    $('day').dataset.k = key;
+    const ds = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+    $('dayDate').textContent = ds.charAt(0).toUpperCase() + ds.slice(1);
+    $('dayNow').replaceChildren(dayItem(now, true));
+    const slice = later.slice(pg.day * PAGE, pg.day * PAGE + PAGE);
+    $('dayLater').replaceChildren(...(slice.length ? slice.map(it => dayItem(it, false)) : [el('div', 'empty', 'Nada mais agendado hoje.')]));
+    const P = $('dayPips');
+    P.hidden = pages <= 1;
+    P.replaceChildren(...Array.from({ length: pages }, (_, i) => { const b = el('button', i === pg.day ? 'on' : ''); b.type = 'button'; b.title = `Página ${i + 1}`; b.addEventListener('click', () => { pg.day = i; renderDay(); fitPanel(); }); return b; }));
+  }
+
   let lunchOpen = false;   // controles de ajuste abertos manualmente (durante o almoço abrem sozinhos)
   function updateLunchRow() {
     const L = lunchToday(), row = $('lunchRow');
@@ -252,6 +410,7 @@
 
   function mainAction() {
     if (lunchActive) { lunchEndNow(); return; }
+    if (eventActive) { endEventNow(); return; }
     switch (st.phase) {
       case 'idle': case 'paused': case 'waiting': st.phase = 'running'; break;
       case 'running': st.phase = 'paused'; break;
@@ -261,7 +420,7 @@
   }
 
   function skip() {
-    if (lunchActive) return;
+    if (lunchActive || eventActive) return;
     if (st.phase === 'waiting') { st.phase = 'running'; render(); return; }
     if (st.phase === 'done') return;
     const was = st.phase;
@@ -290,7 +449,8 @@
   }
   const SOUNDS = {
     break: [660, 880], focus: [880], waiting: [660, 880, 1100, 880, 1100], done: [523, 659, 784, 1047],
-    lunch: [784, 659, 523], lunchEnd: [523, 659, 784, 880]
+    lunch: [784, 659, 523], lunchEnd: [523, 659, 784, 880],
+    event: [698, 880, 698], eventEnd: [523, 659, 784]
   };
   function announce(kind, title, body) {
     beep(SOUNDS[kind]);
@@ -306,7 +466,8 @@
     break:   { icon: 'coffee',    c1: '#2a9d6a', c2: '#115238', ink: '#fff' },
     waiting: { icon: 'bell',      c1: '#f6b73c', c2: '#d9890b', ink: '#1f1300' },
     done:    { icon: 'check',     c1: '#6d5bd0', c2: '#2b2268', ink: '#fff' },
-    lunch:   { icon: 'utensils',  c1: '#1296d8', c2: '#0a4d78', ink: '#fff' }
+    lunch:   { icon: 'utensils',  c1: '#1296d8', c2: '#0a4d78', ink: '#fff' },
+    event:   { icon: 'calendar',  c1: '#13a89e', c2: '#0a5c56', ink: '#fff' }
   };
   const BTN_ICON = { '▶': 'play', '⏸': 'pause', '↺': 'reset', '⏩': 'skip' };
   function setMainBtn(str) {
@@ -364,23 +525,15 @@
       s.firstChild.style.width = Math.min(100, (taskProgress(t) / slots[t]) * 100).toFixed(1) + '%';
     });
   }
-  function renderPlan(curTask) {
+  function renderPlan() {
     const ids = Object.keys(slots).map(Number);
     fillSegs($('planSegs'), ids); fillSegs($('thinSegs'), ids);
-    const d = $('planDur');
-    if (d.children.length !== ids.length) d.replaceChildren(...ids.map(() => document.createElement('span')));
-    ids.forEach((t, i) => {
-      const sp = d.children[i];
-      sp.style.flex = `${slots[t]} 1 0`;
-      sp.textContent = fmtH(slots[t]);
-      sp.title = taskName(t);
-      sp.classList.toggle('cur', t === curTask);
-    });
   }
 
   // ---------- Render ----------
   function visualState() {
     if (lunchActive) return 'lunch';
+    if (eventActive) return 'event';
     if (st.phase === 'running') return segs[st.idx].type === 'break' ? 'break' : 'focus';
     return st.phase;
   }
@@ -440,56 +593,61 @@
       tMain = 'Almoço'; tTail = ` · volta ${hhmm(L.endSec)}`;
       pillTime = null;
     }
-    if (editing) { tMain = 'Editar plano'; tTail = ''; }
+    else if (eventActive) {   // agenda recorrente sobrepõe a exibição do plano
+      phase = `${eventActive.name} · até ${hhmm(eventActive.endSec)}`;
+      sub = `Até às ${hhmm(eventActive.endSec)}`;
+      next = st.phase === 'done' ? 'Plano concluído' : `Plano pausado em: ${name}`;
+      btn = '⏩ Encerrar agenda';
+      shown = Math.max(0, eventActive.endSec - nowSec());
+      tMain = eventActive.name; tTail = ` · até ${hhmm(eventActive.endSec)}`;
+      pillTime = null;
+    }
+    if (editing) { tMain = detailTitle(); tTail = ''; }
+    else if (dayOpen) { tMain = 'Hoje'; tTail = ''; }
 
     $('phase').textContent = phase;
     $('time').textContent = fmt(shown);
-    $('sub').textContent = sub;
     $('titleMain').textContent = tMain;
     $('titleTail').textContent = tTail;
     $('pillTime').textContent = pillTime || fmt(shown);
-    $('next').textContent = next;
+    const noteTxt = lunchActive || eventActive ? next : '';
+    $('note').textContent = noteTxt; $('note').hidden = !noteTxt;
     setMainBtn(btn);
-    $('btnSkip').disabled = lunchActive;
-    $('pTask').style.width = pct.toFixed(1) + '%';
-    // rótulos do progresso da tarefa e resumo do plano
-    const total = segs.reduce((s, x) => s + x.dur, 0);
-    const remaining = st.phase === 'done' ? 0 : st.left + segs.slice(st.idx + 1).reduce((s, x) => s + x.dur, 0);
-    const ntasks = Object.keys(slots).length;
-    if (st.phase === 'done') { $('lblEl').textContent = fmtH(total); $('lblTot').textContent = fmtH(total); }
-    else if (seg) { $('lblEl').textContent = fmtH(taskProgress(seg.task)); $('lblTot').textContent = fmtH(slots[seg.task]); }
-    $('planSum').textContent = lunchActive ? 'Plano pausado'
-      : st.phase === 'done' ? `Concluído em ${fmtH(total)}`
-      : st.phase === 'idle' ? `${ntasks} ${ntasks > 1 ? 'tarefas' : 'tarefa'} · ${fmtH(total)}`
-      : `Restam ${fmtH(remaining)}`;
-    renderPlan(st.phase === 'done' ? -1 : (seg ? seg.task : -1));
+    $('btnSkip').hidden = $('btnReset').hidden = !!(lunchActive || eventActive);   // durante almoço/agenda só o botão principal
+
+    // navegação: Home, Hoje ou Editor (o título da pílula vira o cabeçalho)
+    $('view').hidden = editing || dayOpen; $('day').hidden = editing || !dayOpen; $('editor').hidden = !editing;
+    $('btnBack').hidden = !(editing && edDetail); $('badge').hidden = !!(editing && edDetail);
+    const hic = editing || dayOpen ? 'x' : 'edit';
+    if ($('btnEdit').dataset.i !== hic) {
+      $('btnEdit').dataset.i = hic; $('btnEdit').replaceChildren(svgIcon(hic));
+      $('btnEdit').title = $('btnEdit').ariaLabel = hic === 'x' ? 'Fechar' : 'Tarefas e configurações';
+    }
+    renderPlan();
     updateLunchRow();
+    updateNextRow();
+    if (dayOpen && !editing) renderDay();
     fitPanel();
     saveTimer();
 
-    const tip = `${phase} — ${st.phase === 'done' && !lunchActive ? '' : fmt(shown) + ' · '}${sub}`;
+    const tip = `${phase} — ${st.phase === 'done' && !lunchActive && !eventActive ? '' : fmt(shown) + ' · '}${sub}`;
     document.title = tip;
     pushIcon(vis, vs + ':' + st.idx, tip);
   }
 
-  // ---------- Editor ----------
-  let editing = false, draft = null;
+  // ---------- Navegação: Home, Hoje e Editor ----------
+  let editing = false, draft = null, dayOpen = false;
+  let edTab = 'tasks', edDetail = null;   // edDetail: { kind: 'task' | 'agenda' | 'lunch', id }
+  const pg = { tasks: 0, agendas: 0, day: 0 };
 
   // Alturas medidas do conteúdo real: a janela acompanha o que está na tela.
-  function measure(el) {
-    const prev = el.style.flex; el.style.flex = 'none';
-    const h = el.offsetHeight; el.style.flex = prev;
-    return h;
-  }
-  function editorHeight() {
-    return Math.min(screen.availHeight - 60, $('pill').offsetHeight + measure($('editor')) + 4);
-  }
+  function editorHeight() { return Math.min(screen.availHeight - 60, EDITOR_H); }
   function panelHeight() {
-    const h = $('pill').offsetHeight + $('view').offsetHeight;
+    const h = $('pill').offsetHeight + ($('day').hidden ? $('view') : $('day')).offsetHeight;
     return h > 60 ? h : EXPANDED.h;
   }
   let lastPanelH = 0;
-  function fitPanel() {   // chamado a cada render: o painel cresce/encolhe com o conteúdo (ex.: ajustes do almoço)
+  function fitPanel() {   // chamado a cada render: o painel cresce/encolhe com o conteúdo
     if (!expanded || editing) return;
     const h = panelHeight();
     if (h !== lastPanelH) { lastPanelH = h; window.windget.resize(EXPANDED.w, h); }
@@ -520,19 +678,20 @@
     }
     applySize();
   }
+  const pinned = () => editing || dayOpen;   // editor e Hoje não recolhem sozinhos
   function scheduleCollapse(ms) {
     clearTimeout(hoverT);
-    hoverT = setTimeout(() => { if (!hovering && !editing) setExpanded(false); }, ms);
+    hoverT = setTimeout(() => { if (!hovering && !pinned()) setExpanded(false); }, ms);
   }
   $('card').addEventListener('mouseenter', () => {
     hovering = true; clearTimeout(hoverT);
     hoverT = setTimeout(() => setExpanded(true), 60);
   });
-  $('card').addEventListener('mouseleave', () => { hovering = false; clearTimeout(hoverT); if (!editing) setExpanded(false); });
+  $('card').addEventListener('mouseleave', () => { hovering = false; clearTimeout(hoverT); if (!pinned()) setExpanded(false); });
   // Arrastar a pílula move o widget pelo topo da tela (e entre monitores); o main segue o cursor.
   let dragged = false;
   $('pill').addEventListener('pointerdown', e => {
-    if (e.button !== 0 || e.target.closest('#tools')) return;
+    if (e.button !== 0 || e.target.closest('#tools, #btnBack')) return;
     const pill = $('pill'), x0 = e.screenX, y0 = e.screenY;
     let active = false;
     pill.setPointerCapture(e.pointerId);
@@ -555,131 +714,277 @@
   });
   // Clicar na pílula recolhida quando está aguardando já inicia a próxima tarefa
   $('pill').addEventListener('click', e => {
-    if (dragged || e.target.closest('#tools')) return;
+    if (dragged || e.target.closest('#tools, #btnBack')) return;
     if (!expanded && st.phase === 'waiting') mainAction();
   });
 
-  function openEditor() {
-    editing = true;
-    draft = clone(cfg);
-    $('totalMin').value = draft.totalMin;
-    $('opacity').value = ui.opacity;
-    $('opVal').textContent = ui.opacity + '%';
-    $('onTop').checked = ui.onTop;
-    $('card').classList.add('editing');
-    $('lunchOn').checked = !!draft.lunch.enabled;
-    $('lunchStart').value = draft.lunch.start;
-    $('lunchDur').value = draft.lunch.durMin;
-    renderRows();
-    $('view').hidden = true; $('editor').hidden = false;
+  function openDay() {
+    if (editing) return;
+    dayOpen = true; pg.day = 0; $('day').dataset.k = '';
+    $('card').classList.add('dayview');
     render();
     setExpanded(true, true);
   }
-
-  function closeEditor() {
-    editing = false; draft = null;
-    $('card').classList.remove('editing');
-    $('editor').hidden = true; $('view').hidden = false;
+  function closeDay() {
+    dayOpen = false;
+    $('card').classList.remove('dayview');
     render();
     setExpanded(true, true);
     scheduleCollapse(1500);
   }
 
-  function updateHint() {
-    const sum = draft.tasks.reduce((s, t) => s + (Number(t.pct) || 0), 0);
-    const total = Number(draft.totalMin) || 0;
-    const bar = $('prevBar'); bar.replaceChildren();
+  // ---------- Editor (abas Tarefas, Agendas, Janela; detalhe em subtela; nada rola) ----------
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const btn = (cls, text, onClick) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', onClick); return b; };
+  const withIcon = (b, name) => { b.prepend(svgIcon(name)); return b; };
+  function toggle(on, onChange) {
+    const b = el('button', 'tg' + (on ? ' on' : ''));
+    b.type = 'button'; b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(!!on)); b.append(el('i'));
+    b.addEventListener('click', e => { e.stopPropagation(); on = !on; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); onChange(on); });
+    return b;
+  }
+  function pips(total, cur, onPick) {
+    const p = el('div', 'pips'); p.hidden = total <= 1;
+    for (let i = 0; i < total; i++) { const b = el('button', i === cur ? 'on' : ''); b.type = 'button'; b.title = `Página ${i + 1}`; b.addEventListener('click', () => onPick(i)); p.append(b); }
+    return p;
+  }
+  const numInput = (val, attrs, onInput) => {
+    const i = el('input'); i.type = 'number'; Object.assign(i, attrs || {}); i.value = val;
+    i.addEventListener('input', () => onInput(i.value === '' ? '' : Number(i.value)));
+    return i;
+  };
+  const textInput = (val, attrs, onInput) => {
+    const i = el('input'); i.type = 'text'; Object.assign(i, attrs || {}); i.value = val;
+    i.addEventListener('input', () => onInput(i.value));
+    return i;
+  };
+  const stack = (label, ...kids) => { const s = el('div', 'stack'); s.append(el('span', 'lbl', label), ...kids); return s; };
+  const info = (icon, text) => { const d = el('div', 'info'); if (icon) d.append(svgIcon(icon)); d.append(el('span', null, text)); return d; };
+  function setMsg(t, warn) { const m = $('edMsg'); m.textContent = t || ''; m.classList.toggle('warn', !!warn); }
+  const pagesOf = (n, key) => { const pages = Math.max(1, Math.ceil(n / PAGE)); pg[key] = Math.min(pg[key], pages - 1); return pages; };
+
+  function detailTitle() {
+    if (!edDetail || !draft) return 'Editar plano';
+    if (edDetail.kind === 'lunch') return 'Almoço';
+    if (edDetail.kind === 'task') {
+      const i = draft.tasks.findIndex(t => t.id === edDetail.id), t = draft.tasks[i];
+      return (t && (t.name || '').trim()) || `Tarefa ${i + 1}`;
+    }
+    const e = draft.events.find(x => x.id === edDetail.id);
+    return e ? evName(e) : 'Agenda';
+  }
+
+  function openEditor() {
+    editing = true; dayOpen = false; $('card').classList.remove('dayview');
+    draft = clone(cfg); edTab = 'tasks'; edDetail = null; pg.tasks = 0; pg.agendas = 0;
+    $('card').classList.add('editing');
+    renderEditor();
+    setExpanded(true, true);
+  }
+  function closeEditor() {
+    editing = false; draft = null; edDetail = null;
+    $('card').classList.remove('editing');
+    render();
+    setExpanded(true, true);
+    scheduleCollapse(1500);
+  }
+  function renderEditor() {
+    const body = $('edBody');
+    body.replaceChildren(); setMsg('');
+    $('edTabs').hidden = !!edDetail;
+    $('edTabs').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.tab === edTab));
+    if (edDetail) ({ task: renderTaskDetail, agenda: renderAgendaDetail, lunch: renderLunchDetail })[edDetail.kind](body);
+    else ({ tasks: renderTasksTab, agendas: renderAgendasTab, window: renderWindowTab })[edTab](body);
+    render();   // atualiza o cabeçalho (voltar + nome)
+  }
+  const openDetail = (kind, id) => { edDetail = { kind, id }; renderEditor(); };
+
+  // ---- Tarefas
+  let tmEls = {};
+  function refreshTasks() {
+    const sum = draft.tasks.reduce((s, t) => s + (Number(t.pct) || 0), 0), total = Number(draft.totalMin) || 0;
+    const bar = $('prevBar');
+    if (bar) bar.replaceChildren();
     draft.tasks.forEach((t, i) => {
-      const pct = Number(t.pct) || 0;
-      const m = sum ? Math.round((total * pct) / sum) : 0;
+      const pct = Number(t.pct) || 0, m = sum ? Math.round((total * pct) / sum) : 0;
       if (tmEls[i]) tmEls[i].textContent = fmtH(m * 60);
-      if (pct > 0) {   // prévia proporcional do dia, com a cor de cada tarefa
-        const s = document.createElement('span');
+      if (bar && pct > 0) {   // prévia proporcional do dia, com a cor de cada tarefa
+        const s = el('span', null, fmtH(m * 60));
         s.style.flex = `${pct} 1 0`; s.style.background = TASK_COLORS[i % TASK_COLORS.length];
-        s.textContent = fmtH(m * 60); s.title = (t.name || '').trim() || `Tarefa ${i + 1}`;
+        s.title = (t.name || '').trim() || `Tarefa ${i + 1}`;
         bar.append(s);
       }
     });
-    const n = draft.tasks.length;
-    $('prevSum').textContent = `${n} ${n > 1 ? 'tarefas' : 'tarefa'} · ${fmtH(total * 60)}`;
-    const el = $('pctHint');
-    el.textContent = sum === 100 ? 'Soma das tarefas: 100%' : `Soma das tarefas: ${sum}%. O tempo será redistribuído proporcionalmente.`;
-    el.classList.toggle('warn', sum !== 100);
+    setMsg(sum === 100 ? '' : `Soma das tarefas: ${sum}%. O tempo será redistribuído proporcionalmente.`, sum !== 100);
   }
-
-  let tmEls = [];
-  function renderRows() {
-    const list = $('taskList');
-    list.textContent = '';
-    tmEls = [];
-    draft.tasks.forEach((t, i) => {
-      const row = document.createElement('div');
-      row.className = 'trow';
-      const mk = (type, val, key, attrs) => {
-        const inp = document.createElement('input');
-        inp.type = type; inp.value = val;
-        Object.assign(inp, attrs || {});
-        inp.addEventListener('input', () => {
-          t[key] = type === 'number' ? (inp.value === '' ? '' : Number(inp.value)) : inp.value;
-          updateHint();
-        });
-        return inp;
-      };
-      const del = document.createElement('button');
-      del.append(svgIcon('x')); del.title = 'Remover tarefa'; del.setAttribute('aria-label', 'Remover tarefa');
-      const tm = document.createElement('span'); tm.className = 'tm'; tmEls.push(tm);
-      del.addEventListener('click', () => {
-        if (draft.tasks.length <= 1) return;
-        draft.tasks.splice(i, 1); renderRows(); applySize();
-      });
-      const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = TASK_COLORS[i % TASK_COLORS.length];
-      dot.title = 'Arraste para mudar a ordem';
-      row.dataset.i = i;
-      dot.addEventListener('pointerdown', e => startDrag(e, row, dot));
-      row.append(
-        dot,
-        mk('text', t.name, 'name', { placeholder: 'Nome', maxLength: 40 }),
-        mk('number', t.pct, 'pct', { min: 0, max: 100, title: '% do tempo total' }),
-        mk('number', t.workMin, 'workMin', { min: 0, title: 'Minutos de foco antes de cada descanso (0 = sem descanso)' }),
-        mk('number', t.breakMin, 'breakMin', { min: 0, title: 'Minutos de descanso' }),
-        tm,
-        del
-      );
-      list.append(row);
+  function renderTasksTab(body) {
+    tmEls = {};
+    const top = el('div', 'inline'), num = el('span', 'num');
+    num.append(numInput(draft.totalMin, { min: 1, step: 5 }, v => { draft.totalMin = v; refreshTasks(); }), el('small', null, 'min'));
+    top.append(el('span', null, 'Tempo total do dia'), num);
+    const bar = el('div'); bar.id = 'prevBar';
+    const rows = el('div'); rows.id = 'taskRows';
+    const pages = pagesOf(draft.tasks.length, 'tasks');
+    draft.tasks.slice(pg.tasks * PAGE, pg.tasks * PAGE + PAGE).forEach((t, k) => {
+      const i = pg.tasks * PAGE + k;
+      const row = el('div', 'lrow'); row.dataset.i = i; row.title = 'Editar tarefa';
+      const grip = el('span', 'grip'); for (let j = 0; j < 6; j++) grip.append(el('i'));
+      grip.title = 'Arraste para mudar a ordem';
+      grip.addEventListener('pointerdown', e => startDrag(e, row, grip));
+      grip.addEventListener('click', e => e.stopPropagation());
+      const dot = el('span', 'dot'); dot.style.background = TASK_COLORS[i % TASK_COLORS.length];
+      const chip = el('span', 'chip'); tmEls[i] = chip;
+      row.append(grip, dot, el('span', 'nm', (t.name || '').trim() || `Tarefa ${i + 1}`), chip, svgIcon('chevR'));
+      row.addEventListener('click', () => openDetail('task', t.id));
+      rows.append(row);
     });
-    updateHint();
+    const add = withIcon(btn('ghost', 'Nova tarefa', () => {
+      const t = { id: newId(), name: `Tarefa ${draft.tasks.length + 1}`, pct: 0, workMin: 50, breakMin: 10 };
+      draft.tasks.push(t); pg.tasks = Math.floor((draft.tasks.length - 1) / PAGE); openDetail('task', t.id);
+    }), 'plus');
+    body.append(top, bar, rows, add, pips(pages, pg.tasks, i => { pg.tasks = i; renderEditor(); }));
+    refreshTasks();
   }
-
-  // Arrastar pela bolinha de cor reordena as tarefas (a ordem do plano segue a ordem da lista).
-  function startDrag(e, row, dot) {
+  // Arrastar pela alça reordena as tarefas da página (a ordem do plano segue a ordem da lista).
+  let dragMoved = false;
+  function startDrag(e, row, grip) {
     if (e.button !== 0) return;
     e.preventDefault();
-    const list = $('taskList');
-    dot.setPointerCapture(e.pointerId);
-    row.classList.add('dragging');
+    const list = $('taskRows');
+    grip.setPointerCapture(e.pointerId);
+    row.classList.add('dragging'); dragMoved = false;
     const move = ev => {
       const rows = [...list.children].filter(r => r !== row);
       const next = rows.find(r => { const b = r.getBoundingClientRect(); return ev.clientY < b.top + b.height / 2; });
-      if (next) { if (row.nextSibling !== next) list.insertBefore(row, next); }
-      else if (list.lastChild !== row) list.append(row);
+      if (next) { if (row.nextSibling !== next) { list.insertBefore(row, next); dragMoved = true; } }
+      else if (list.lastChild !== row) { list.append(row); dragMoved = true; }
     };
     const end = () => {
-      dot.removeEventListener('pointermove', move);
-      dot.removeEventListener('pointerup', end);
-      dot.removeEventListener('pointercancel', end);
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', end);
+      grip.removeEventListener('pointercancel', end);
       const order = [...list.children].map(r => Number(r.dataset.i));
-      if (order.some((v, k) => v !== k)) draft.tasks = order.map(k => draft.tasks[k]);
-      renderRows();
+      const sorted = order.slice().sort((a, b) => a - b);
+      if (order.some((v, k) => v !== sorted[k])) { const moved = order.map(i => draft.tasks[i]); draft.tasks.splice(pg.tasks * PAGE, moved.length, ...moved); }
+      renderEditor();
     };
-    dot.addEventListener('pointermove', move);
-    dot.addEventListener('pointerup', end);
-    dot.addEventListener('pointercancel', end);
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+  }
+  function renderTaskDetail(body) {
+    const t = draft.tasks.find(x => x.id === edDetail.id);
+    if (!t) { edDetail = null; return renderTasksTab(body); }
+    const sum = el('div', 'info');
+    const refreshSum = () => {
+      const all = draft.tasks.reduce((s, x) => s + (Number(x.pct) || 0), 0), total = Number(draft.totalMin) || 0;
+      const m = all ? Math.round((total * (Number(t.pct) || 0)) / all) : 0, w = Number(t.workMin) || 0, b = Number(t.breakMin) || 0;
+      const cycles = w > 0 && b > 0 ? Math.ceil(m / (w + b)) : 0;
+      sum.textContent = `${fmtH(m * 60)} no dia` + (cycles ? ` · ${cycles} ${cycles > 1 ? 'ciclos' : 'ciclo'} de foco + descanso` : ' · sem descansos');
+    };
+    const tiles = el('div', 'tiles');
+    [['% do dia', 'pct', '%'], ['Foco', 'workMin', 'min'], ['Descanso', 'breakMin', 'min']].forEach(([label, key, unit]) => {
+      const tile = el('div', 'tile'), v = el('div', 'v');
+      v.append(numInput(t[key], { min: 0 }, val => { t[key] = val; refreshSum(); }), el('small', null, unit));
+      tile.append(el('span', 'lbl', label), v); tiles.append(tile);
+    });
+    const del = withIcon(btn('danger', 'Remover tarefa', () => { draft.tasks.splice(draft.tasks.indexOf(t), 1); edDetail = null; renderEditor(); }), 'trash');
+    del.disabled = draft.tasks.length <= 1;
+    body.append(stack('Nome', textInput(t.name, { placeholder: 'Nome', maxLength: 40 }, v => { t.name = v; $('titleMain').textContent = detailTitle(); })), tiles, sum, del);
+    refreshSum();
   }
 
+  // ---- Agendas (o almoço é a primeira)
+  const agItems = () => [{ kind: 'lunch' }, ...draft.events.map(e => ({ kind: 'agenda', e }))];
+  function renderAgendasTab(body) {
+    const items = agItems(), pages = pagesOf(items.length, 'agendas');
+    const rows = el('div'); rows.id = 'agRows';
+    items.slice(pg.agendas * PAGE, pg.agendas * PAGE + PAGE).forEach(it => {
+      const lunch = it.kind === 'lunch', e = it.e;
+      const on = lunch ? !!draft.lunch.enabled : e.enabled !== false;
+      const row = el('div', 'lrow two' + (on ? '' : ' off')), ico = el('span', 'dico ' + (lunch ? 't-lunch' : 't-event')), tx = el('div', 'tx');
+      ico.append(svgIcon(lunch ? 'utensils' : 'calendar'));
+      tx.append(el('b', null, lunch ? 'Almoço' : evName(e)), el('small', null, lunch ? `${draft.lunch.start} · ${fmtDur(Number(draft.lunch.durMin) || 0)} · todo dia` : evSummary(e)));
+      row.append(ico, tx, toggle(on, v => { if (lunch) draft.lunch.enabled = v; else e.enabled = v; row.classList.toggle('off', !v); }), svgIcon('chevR'));
+      row.addEventListener('click', () => openDetail(lunch ? 'lunch' : 'agenda', lunch ? 'lunch' : e.id));
+      rows.append(row);
+    });
+    const add = withIcon(btn('ghost', 'Nova agenda', () => {
+      const e = { id: newId(), name: 'Daily', start: '09:00', durMin: 15, days: [1, 2, 3, 4, 5], every: 1, ref: isoToday(), enabled: true };
+      draft.events.push(e); pg.agendas = Math.floor(draft.events.length / PAGE); openDetail('agenda', e.id);
+    }), 'plus');
+    body.append(rows, add, pips(pages, pg.agendas, i => { pg.agendas = i; renderEditor(); }));
+  }
+  function renderAgendaDetail(body) {
+    const e = draft.events.find(x => x.id === edDetail.id);
+    if (!e) { edDetail = null; return renderAgendasTab(body); }
+    const fields = el('div', 'fields'), nm = textInput(e.name, { placeholder: 'Nome (ex.: Daily)', maxLength: 40 }, v => { e.name = v; $('titleMain').textContent = detailTitle(); });
+    nm.parentNode; const nmWrap = el('div', 'grow'); nmWrap.append(nm);
+    const time = el('input'); Object.assign(time, { type: 'time', value: e.start, title: 'Horário de início' });
+    time.addEventListener('input', () => { if (time.value) e.start = time.value; refreshNext(); });
+    const dur = el('span', 'num');
+    dur.append(numInput(e.durMin, { min: 1, title: 'Duração em minutos' }, v => { e.durMin = v; }), el('small', null, 'min'));
+    fields.append(nmWrap, time, dur);
+
+    const freq = el('div', 'freq');
+    [[1, 'Semanal'], [2, '2 sem.'], [3, '3 sem.'], ['m', 'Mensal']].forEach(([v, label]) => {
+      const b = btn(v === e.every ? 'on' : '', label, () => { e.every = v; renderEditor(); });
+      freq.append(b);
+    });
+    const dd = el('div', 'dd');
+    DAYS.forEach((d, k) => {
+      const b = btn(e.days.includes(k) ? 'on' : '', d, () => {
+        e.days = e.days.includes(k) ? e.days.filter(x => x !== k) : [...e.days, k];
+        b.classList.toggle('on', e.days.includes(k)); refreshNext();
+      });
+      b.title = DAY_NAMES[k]; dd.append(b);
+    });
+    const ref = el('input'); Object.assign(ref, { type: 'date', value: e.ref });
+    ref.style.width = '150px';
+    ref.addEventListener('input', () => { if (ref.value) { e.ref = ref.value; refreshNext(); } });
+    const first = el('div', 'inline');
+    first.append(el('span', null, e.every === 'm' ? 'Primeiro dia' : 'Primeira ocorrência'), ref);
+    const next = info('calendar', '');
+    function refreshNext() {
+      const ds = e.days.length || e.every === 'm' ? nextDates(e, 3) : [];
+      next.lastChild.textContent = ds.length ? 'Próximas: ' + ds.map(d => `${WD[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`).join(' · ') : 'Escolha ao menos um dia da semana.';
+    }
+    const del = withIcon(btn('danger', 'Remover agenda', () => { draft.events.splice(draft.events.indexOf(e), 1); edDetail = null; renderEditor(); }), 'trash');
+    body.append(fields, stack('Repetir', freq));
+    if (e.every !== 'm') body.append(stack('Dias da semana', dd));
+    if (e.every !== 1) body.append(first);
+    body.append(next, del);
+    refreshNext();
+  }
+  function renderLunchDetail(body) {
+    const L = draft.lunch;
+    const time = el('input'); Object.assign(time, { type: 'time', value: L.start });
+    time.addEventListener('input', () => { if (time.value) L.start = time.value; });
+    const fields = el('div', 'fields'), a = el('div', 'grow'), b = el('div', 'grow');
+    a.append(stack('Início', time)); time.style.width = '100%';
+    b.append(stack('Duração (min)', numInput(L.durMin, { min: 0, step: 5 }, v => { L.durMin = v; })));
+    fields.append(a, b);
+    body.append(fields, info('utensils', 'Todos os dias. Para mexer só no dia de hoje, use "Ajustar almoço" na tela Hoje.'));
+  }
+
+  // ---- Janela
+  function renderWindowTab(body) {
+    const op = el('div', 'card2'), head = el('div', 'head'), val = el('span', 'val', ui.opacity + '%');
+    head.append(svgIcon('sun'), el('span', null, 'Opacidade'), val);
+    const range = el('input'); Object.assign(range, { type: 'range', min: 40, max: 100, step: 5, value: ui.opacity });
+    range.addEventListener('input', () => { ui.opacity = Number(range.value); val.textContent = ui.opacity + '%'; save(UI_KEY, ui); window.windget.setOpacity(ui.opacity / 100); });
+    op.append(head, range);
+    const top = el('div', 'card2 row'), tx = el('div'); tx.style.flex = '1';
+    tx.append(el('b', null, 'Manter sempre no topo'), el('small', null, 'Fica acima das outras janelas'));
+    top.append(svgIcon('pin'), tx, toggle(ui.onTop, v => { ui.onTop = v; save(UI_KEY, ui); window.windget.setOnTop(v); }));
+    top.firstChild.style.fontSize = '18px';
+    body.append(op, top);
+  }
+
+  function goTasks(msg) { edTab = 'tasks'; edDetail = null; renderEditor(); setMsg(msg, true); }
   function saveEditor() {
-    const total = Number($('totalMin').value);
-    draft.totalMin = total;
-    if (!(total >= 1)) { $('pctHint').textContent = 'Informe um tempo total válido (≥ 1 min).'; $('pctHint').classList.add('warn'); return; }
+    const total = Number(draft.totalMin);
+    if (!(total >= 1)) return goTasks('Informe um tempo total válido (≥ 1 min).');
     const clean = draft.tasks.map((t, i) => ({
       id: t.id || newId(),
       name: (t.name || '').trim() || `Tarefa ${i + 1}`,
@@ -687,37 +992,44 @@
       workMin: Math.max(0, Number(t.workMin) || 0),
       breakMin: Math.max(0, Number(t.breakMin) || 0)
     }));
-    if (!clean.some(t => t.pct > 0)) { $('pctHint').textContent = 'Pelo menos uma tarefa precisa ter % maior que 0.'; $('pctHint').classList.add('warn'); return; }
+    if (!clean.some(t => t.pct > 0)) return goTasks('Pelo menos uma tarefa precisa ter % maior que 0.');
     const lunch = {
-      enabled: $('lunchOn').checked,
-      start: /^\d{1,2}:\d{2}$/.test($('lunchStart').value) ? $('lunchStart').value : '12:00',
-      durMin: Math.max(0, Number($('lunchDur').value) || 0)
+      enabled: !!draft.lunch.enabled,
+      start: /^\d{1,2}:\d{2}$/.test(draft.lunch.start) ? draft.lunch.start : '12:00',
+      durMin: Math.max(0, Number(draft.lunch.durMin) || 0)
     };
+    const events = draft.events.map(e => ({
+      id: e.id || newId(),
+      name: (e.name || '').trim() || 'Agenda',
+      start: /^\d{1,2}:\d{2}$/.test(e.start) ? e.start : '09:00',
+      durMin: Math.max(1, Number(e.durMin) || 15),
+      days: [...new Set(e.days)].filter(d => d >= 0 && d <= 6).sort(),
+      every: e.every === 'm' ? 'm' : [1, 2, 3].includes(Number(e.every)) ? Number(e.every) : 1,
+      ref: /^\d{4}-\d{2}-\d{2}$/.test(e.ref) ? e.ref : isoToday(),
+      enabled: e.enabled !== false
+    }));
     const planKey = (tt, tot) => JSON.stringify({ totalMin: tot, tasks: tt.slice().sort((a, b) => (a.id < b.id ? -1 : 1)) });
     const planChanged = planKey(cfg.tasks, cfg.totalMin) !== planKey(clean, total);
     const reordered = !planChanged && cfg.tasks.some((t, i) => t.id !== clean[i].id);
     const snap = reordered ? snapshotElapsed() : null;
     const lunchChanged = JSON.stringify(cfg.lunch) !== JSON.stringify(lunch);
-    cfg = { totalMin: total, tasks: clean, lunch };
+    cfg = { totalMin: total, tasks: clean, lunch, events };
     save(CFG_KEY, cfg);
     if (lunchChanged) { dayOv = {}; save(LUNCH_DAY_KEY, dayOv); }   // novo padrão vale já hoje
-    if (planChanged) resetTimer();                                  // só mexer no almoço não zera o timer
+    if (planChanged) resetTimer();                                  // só mexer no almoço/agendas não zera o timer
     else if (reordered) restoreAfterReorder(snap);                  // só reordenar mantém o progresso de cada tarefa
-    checkLunch();
+    checkLunch(); checkEvents();
     closeEditor();
-    render();
   }
 
   // ---------- Eventos ----------
   $('btnMain').addEventListener('click', mainAction);
   $('btnSkip').addEventListener('click', skip);
   $('btnReset').addEventListener('click', () => { resetTimer(); render(); });
-  $('btnEdit').addEventListener('click', () => (editing ? closeEditor() : openEditor()));
-  $('btnAdd').addEventListener('click', () => {
-    draft.tasks.push({ id: newId(), name: `Tarefa ${draft.tasks.length + 1}`, pct: 0, workMin: 50, breakMin: 10 });
-    renderRows(); applySize();
-    $('editor').scrollTop = $('editor').scrollHeight;
-  });
+  $('btnEdit').addEventListener('click', () => (editing ? closeEditor() : dayOpen ? closeDay() : openEditor()));
+  $('btnBack').addEventListener('click', () => { edDetail = null; renderEditor(); });
+  $('nextRow').addEventListener('click', openDay);
+  $('edTabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) { edTab = b.dataset.tab; renderEditor(); } });
   $('lunchRow').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
     if (b.dataset.l) { const [s, d] = b.dataset.l.split(',').map(Number); adjustLunch(s, d); }
@@ -727,12 +1039,7 @@
   });
   $('btnCancel').addEventListener('click', closeEditor);
   $('btnSave').addEventListener('click', saveEditor);
-  $('totalMin').addEventListener('input', e => { if (draft) { draft.totalMin = Number(e.target.value); updateHint(); } });
-  $('opacity').addEventListener('input', e => {
-    ui.opacity = Number(e.target.value); $('opVal').textContent = ui.opacity + '%'; save(UI_KEY, ui); window.windget.setOpacity(ui.opacity / 100);
-  });
-  $('onTop').addEventListener('change', e => { ui.onTop = e.target.checked; save(UI_KEY, ui); window.windget.setOnTop(ui.onTop); });
-  window.windget.onOnTop(v => { ui.onTop = v; save(UI_KEY, ui); $('onTop').checked = v; });
+  window.windget.onOnTop(v => { ui.onTop = v; save(UI_KEY, ui); if (editing && edTab === 'window' && !edDetail) renderEditor(); });
 
   // ---------- Início ----------
   mountIcons();
@@ -741,7 +1048,7 @@
   window.windget.setOpacity(ui.opacity / 100);
   window.windget.setOnTop(ui.onTop);
   applySize(false);
-  checkLunch();
+  checkLunch(); checkEvents();
   render();
 
   let last = Date.now();
@@ -749,16 +1056,18 @@
     const now = Date.now();
     const dt = ((now - last) / 1000) * SPEED;
     last = now;
-    checkLunch();
+    checkLunch(); checkEvents();
     if (st.phase === 'running') { tick(dt); render(); }
-    else if (lunchActive) render();
-    else updateLunchRow();
+    else if (lunchActive || eventActive) render();
+    else { updateLunchRow(); updateNextRow(); if (dayOpen) renderDay(); }
   }, 250);
 
   // Gancho para testes manuais (inspecionar via DevTools)
   window.__windget = {
     get st() { return st; }, get segs() { return segs; },
     set(patch) { Object.assign(st, patch); render(); },   // força um estado para capturas de tela
-    expand(v) { hovering = v; setExpanded(v, true); }
+    expand(v) { hovering = v; setExpanded(v, true); },
+    openDay, openEditor, closeDay, get draft() { return draft; },
+    nav(tab, detail) { edTab = tab || edTab; edDetail = detail || null; if (editing) renderEditor(); }
   };
 })();

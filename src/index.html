@@ -9,6 +9,7 @@
 <body>
 <div id="card" class="collapsed" data-state="idle">
   <div id="pill">
+    <button id="btnBack" class="icon-btn" title="Voltar" aria-label="Voltar" hidden><i class="ic" data-ic="chevL"></i></button>
     <span id="badge" class="ic" aria-hidden="true"></span>
     <span id="title"><span id="titleMain">Windget</span><span id="titleTail" class="tl"></span></span>
     <span id="pillTime">00:00</span>
@@ -17,29 +18,35 @@
     </span>
   </div>
 
+  <!-- Home: só o essencial -->
   <div id="view">
     <div id="timeBlock">
       <div id="phase">Pronto</div>
       <div id="time">00:00</div>
     </div>
-    <div id="sub" hidden></div>
-    <div id="next" hidden></div>
-
-    <div id="progBlock">
-      <div class="progress"><div id="pTask"></div></div>
-      <div class="plabels"><span id="lblEl">0 min</span><span id="lblTot"></span></div>
+    <div id="planSegs" class="segs" title="Plano do dia"></div>
+    <div id="controls">
+      <button id="btnReset" class="icon-btn lg-btn" title="Reiniciar tudo" aria-label="Reiniciar tudo"><i class="ic" data-ic="reset"></i></button>
+      <button id="btnMain" class="primary"><i class="ic" data-ic="play"></i><span>Iniciar</span></button>
+      <button id="btnSkip" class="icon-btn lg-btn" title="Pular etapa atual" aria-label="Pular etapa atual"><i class="ic" data-ic="skip"></i></button>
     </div>
+    <button id="nextRow" title="Ver o dia" hidden></button>
+    <div id="note" hidden></div>
+  </div>
 
-    <div id="plan">
-      <div class="plan-head"><span class="mini">Plano</span><span id="planSum"></span></div>
-      <div id="planSegs" class="segs"></div>
-      <div id="planDur" class="durs"></div>
-    </div>
+  <!-- Hoje: agora + próximos compromissos, paginado (sem rolagem) -->
+  <div id="day" hidden>
+    <div id="dayDate"></div>
+    <div class="day-sec">Agora</div>
+    <div id="dayNow"></div>
+    <div class="day-sec">Mais tarde</div>
+    <div id="dayLater"></div>
+    <div id="dayPips" class="pips"></div>
 
     <div id="lunchRow" hidden>
       <div class="lhead">
         <span id="lunchTxt"></span>
-        <button id="lToggle" class="chip" aria-expanded="false" title="Ajustar o almoço de hoje"><span>Ajustar</span><i class="ic" data-ic="chevron"></i></button>
+        <button id="lToggle" class="chip" aria-expanded="false" title="Ajustar o almoço de hoje"><span>Ajustar almoço de hoje</span><i class="ic" data-ic="chevron"></i></button>
       </div>
       <div id="lunchCtl" hidden>
         <div class="lctl">
@@ -58,45 +65,20 @@
         </div>
       </div>
     </div>
-
-    <div id="controls">
-      <button id="btnReset" class="icon-btn lg-btn" title="Reiniciar tudo" aria-label="Reiniciar tudo"><i class="ic" data-ic="reset"></i></button>
-      <button id="btnMain" class="primary"><i class="ic" data-ic="play"></i><span>Iniciar</span></button>
-      <button id="btnSkip" class="icon-btn lg-btn" title="Pular etapa atual" aria-label="Pular etapa atual"><i class="ic" data-ic="skip"></i></button>
-    </div>
   </div>
 
+  <!-- Editor: abas (Tarefas, Agendas, Janela) e subtelas de detalhe; nenhuma tela rola -->
   <div id="editor" hidden>
-    <div class="sect">Plano</div>
-    <label class="row">Tempo total
-      <span class="unit"><input id="totalMin" type="number" min="1" step="5"><small>min</small></span>
-    </label>
-
-    <div class="prev">
-      <div class="prev-head"><span class="mini">Prévia do dia</span><span id="prevSum"></span></div>
-      <div id="prevBar"></div>
+    <div id="edTabs" class="seg2" role="tablist">
+      <button data-tab="tasks" role="tab">Tarefas</button>
+      <button data-tab="agendas" role="tab">Agendas</button>
+      <button data-tab="window" role="tab">Janela</button>
     </div>
-
-    <div class="hdr"><span></span><span>Tarefa</span><span>%</span><span>Foco</span><span>Desc.</span><span>Tempo</span><span></span></div>
-    <div id="taskList"></div>
-    <div class="hint" id="pctHint"></div>
-    <button id="btnAdd" class="ghost"><i class="ic" data-ic="plus"></i>Nova tarefa</button>
-
-    <div class="sect">Almoço</div>
-    <label class="row chk"><input id="lunchOn" type="checkbox"> Pausar o plano no horário do almoço</label>
-    <label class="row">Início e duração
-      <span class="pair"><input id="lunchStart" type="time"><span class="unit"><input id="lunchDur" type="number" min="0" step="5"><small>min</small></span></span>
-    </label>
-
-    <div class="sect">Janela</div>
-    <label class="row">Opacidade
-      <span class="slider"><input id="opacity" type="range" min="40" max="100" step="5"><output id="opVal">100%</output></span>
-    </label>
-    <label class="row chk"><input id="onTop" type="checkbox"> Manter sempre no topo</label>
-
+    <div id="edBody"></div>
+    <div id="edMsg" class="hint"></div>
     <div class="actions">
       <button id="btnCancel">Cancelar</button>
-      <button id="btnSave" class="primary">Salvar e reiniciar</button>
+      <button id="btnSave" class="primary">Salvar</button>
     </div>
   </div>
 
