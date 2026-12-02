@@ -529,9 +529,33 @@
     hoverT = setTimeout(() => setExpanded(true), 60);
   });
   $('card').addEventListener('mouseleave', () => { hovering = false; clearTimeout(hoverT); if (!editing) setExpanded(false); });
+  // Arrastar a pílula move o widget pelo topo da tela (e entre monitores); o main segue o cursor.
+  let dragged = false;
+  $('pill').addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.target.closest('#tools')) return;
+    const pill = $('pill'), x0 = e.screenX, y0 = e.screenY;
+    let active = false;
+    pill.setPointerCapture(e.pointerId);
+    const move = ev => {
+      if (!active && Math.hypot(ev.screenX - x0, ev.screenY - y0) > 5) {
+        active = true; dragged = true;
+        $('card').classList.add('moving');
+        window.windget.dragStart();
+      }
+    };
+    const end = () => {
+      pill.removeEventListener('pointermove', move);
+      pill.removeEventListener('pointerup', end);
+      pill.removeEventListener('pointercancel', end);
+      if (active) { window.windget.dragEnd(); $('card').classList.remove('moving'); setTimeout(() => { dragged = false; }, 0); }
+    };
+    pill.addEventListener('pointermove', move);
+    pill.addEventListener('pointerup', end);
+    pill.addEventListener('pointercancel', end);
+  });
   // Clicar na pílula recolhida quando está aguardando já inicia a próxima tarefa
   $('pill').addEventListener('click', e => {
-    if (e.target.closest('#tools')) return;
+    if (dragged || e.target.closest('#tools')) return;
     if (!expanded && st.phase === 'waiting') mainAction();
   });
 

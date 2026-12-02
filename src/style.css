@@ -53,13 +53,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .ic svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---------- Pílula (sempre visível) ---------- */
-#pill { display: flex; align-items: center; gap: 8px; height: 40px; flex: none; padding-bottom: 2px; }
+#pill { cursor: grab; display: flex; align-items: center; gap: 8px; height: 40px; flex: none; padding-bottom: 2px; }
 #badge { width: 24px; height: 24px; padding: 5px; border-radius: 50%; background: var(--glass); font-size: 24px; }
 #title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl { font-weight: 400; color: var(--fg-2); }
 #pillTime { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 #tools { display: flex; gap: 2px; }
 
+.moving, .moving #pill { cursor: grabbing; }
+#tools { cursor: pointer; }
 .collapsed #tools, .collapsed #view, .collapsed #editor { display: none; }
 .expanded #pillTime, .expanded .tl, .expanded #thin { display: none; }
 

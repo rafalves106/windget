@@ -7,9 +7,66 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 let win, tray;
 let alwaysOnTop = true;
+
+// ---------- Posição no topo (arrastável, em qualquer monitor) ----------
+// dock = { displayId, frac }: monitor onde o widget está e onde fica o centro dele (0 = borda esquerda, 1 = direita).
+const fs = require('fs');
+const dockFile = () => path.join(app.getPath('userData'), 'dock.json');
+let dock = { displayId: null, frac: 0.5 };
+function loadDock() {
+  try {
+    const d = JSON.parse(fs.readFileSync(dockFile(), 'utf8'));
+    if (Number.isFinite(d.frac)) dock = { displayId: d.displayId ?? null, frac: Math.min(1, Math.max(0, d.frac)) };
+  } catch {}
+}
+function saveDock() { try { fs.writeFileSync(dockFile(), JSON.stringify(dock)); } catch {} }
+function dockDisplay() {
+  const all = screen.getAllDisplays();
+  return all.find(d => d.id === dock.displayId) || screen.getPrimaryDisplay();
+}
+// Limite: a janela inteira sempre cabe dentro de UM monitor, nunca fica entre dois.
+function clampX(d, cx, w) {
+  const b = d.bounds;
+  return Math.min(b.x + b.width - w / 2, Math.max(b.x + w / 2, cx));
+}
 function dockBounds(w, h) {
-  const b = screen.getPrimaryDisplay().bounds;
-  return { x: Math.round(b.x + (b.width - w) / 2), y: b.y, width: w, height: h };
+  const d = dockDisplay(), b = d.bounds;
+  const cx = clampX(d, b.x + dock.frac * b.width, w);
+  return { x: Math.round(cx - w / 2), y: b.y, width: w, height: h };
+}
+function applyDock(w, h) {
+  const bounds = dockBounds(w, h);
+  win.setBounds(bounds);
+  if (win.getBounds().width !== w) win.setBounds(bounds);   // monitores com escalas diferentes: reaplica
+}
+
+// Arrasto: o renderer avisa início/fim; o main segue o cursor e encaixa no topo do monitor sob ele.
+let dragTimer, dragOffset = 0;
+function startDrag() {
+  if (!win || win.isDestroyed()) return;
+  clearInterval(animTimer);
+  const wb = win.getBounds();
+  dragOffset = screen.getCursorScreenPoint().x - (wb.x + wb.width / 2);
+  clearInterval(dragTimer);
+  dragTimer = setInterval(() => {
+    if (!win || win.isDestroyed()) return clearInterval(dragTimer);
+    const p = screen.getCursorScreenPoint();
+    const d = screen.getDisplayNearestPoint(p);
+    const w = win.getBounds().width, h = win.getBounds().height;
+    const cx = clampX(d, p.x - dragOffset, w);
+    dock = { displayId: d.id, frac: (cx - d.bounds.x) / d.bounds.width };
+    applyDock(w, h);
+  }, 8);
+}
+function endDrag() {
+  if (!dragTimer) return;
+  clearInterval(dragTimer); dragTimer = null;
+  saveDock();
+}
+function resetDock() {
+  dock = { displayId: null, frac: 0.5 };
+  saveDock();
+  if (win) { const b = win.getBounds(); applyDock(b.width, b.height); }
 }
 
 // Anima largura/altura da janela com easing (a janela continua centralizada e colada no topo).
@@ -82,6 +139,7 @@ function buildMenu() {
   return Menu.buildFromTemplate([
     { label: 'Mostrar / ocultar', click: toggleWindow },
     { label: 'Sempre no topo', type: 'checkbox', checked: alwaysOnTop, click: i => { alwaysOnTop = i.checked; win.setAlwaysOnTop(alwaysOnTop, 'floating'); win.webContents.send('ontop', alwaysOnTop); } },
+    { label: 'Centralizar no monitor principal', click: resetDock },
     { type: 'separator' },
     updateMenuItem(),
     { label: `Versão ${app.getVersion()}`, enabled: false },
@@ -91,7 +149,13 @@ function buildMenu() {
 }
 
 app.whenReady().then(() => {
+  loadDock();
   createWindow();
+  // Monitor desligado/reposicionado ou resolução alterada: reencaixa no topo.
+  const redock = () => { if (win && !win.isDestroyed() && !dragTimer) { const b = win.getBounds(); applyDock(b.width, b.height); } };
+  screen.on('display-removed', redock);
+  screen.on('display-added', redock);
+  screen.on('display-metrics-changed', redock);
   tray = new Tray(nativeImage.createEmpty());
   tray.setToolTip('Windget');
   tray.setContextMenu(buildMenu());
@@ -101,6 +165,8 @@ app.whenReady().then(() => {
   ipcMain.on('resize', (_e, w, h, animate) => animateTo(Math.round(w), Math.round(h), animate !== false));
   ipcMain.on('opacity', (_e, v) => { if (win) win.setOpacity(Math.min(1, Math.max(0.3, Number(v) || 1))); });
   ipcMain.on('ontop', (_e, v) => { alwaysOnTop = !!v; win.setAlwaysOnTop(alwaysOnTop, 'floating'); tray.setContextMenu(buildMenu()); });
+  ipcMain.on('drag-start', startDrag);
+  ipcMain.on('drag-end', endDrag);
   ipcMain.on('hide', () => win.hide());
   ipcMain.on('quit', () => app.quit());
   ipcMain.on('attention', () => {

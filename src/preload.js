@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('windget', {
   onOnTop: cb => ipcRenderer.on('ontop', (_e, v) => cb(v)),
   setIcon: (url, tip) => ipcRenderer.send('icon', url, tip),
   attention: () => ipcRenderer.send('attention'),
+  dragStart: () => ipcRenderer.send('drag-start'),
+  dragEnd: () => ipcRenderer.send('drag-end'),
   hide: () => ipcRenderer.send('hide'),
   quit: () => ipcRenderer.send('quit')
 });
