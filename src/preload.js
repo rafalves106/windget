@@ -9,6 +9,10 @@ contextBridge.exposeInMainWorld('windget', {
   attention: () => ipcRenderer.send('attention'),
   dragStart: () => ipcRenderer.send('drag-start'),
   dragEnd: () => ipcRenderer.send('drag-end'),
+  getSchedule: () => ipcRenderer.invoke('schedule:get'),
+  setScheduleDays: d => ipcRenderer.send('schedule:days', d),
+  setActiveToday: v => ipcRenderer.send('schedule:today', v),
+  onSchedule: cb => ipcRenderer.on('schedule', (_e, v) => cb(v)),
   hide: () => ipcRenderer.send('hide'),
   quit: () => ipcRenderer.send('quit')
 });

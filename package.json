@@ -1,6 +1,6 @@
 {
   "name": "windget",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Widget flutuante de pomodoro com tarefas, plano do dia e almoço, preso no topo da tela (Windows)",
   "main": "src/main.js",
   "scripts": {

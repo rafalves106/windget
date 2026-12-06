@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, screen, powerMonitor } = require('electron');
 const path = require('path');
 const { autoUpdater } = require('electron-updater');
 
@@ -69,6 +69,42 @@ function resetDock() {
   if (win) { const b = win.getBounds(); applyDock(b.width, b.height); }
 }
 
+// ---------- Dias de funcionamento ----------
+// days = dias da semana em que o widget abre sozinho (0 = domingo). override = { date, active }: ligar/desligar só no dia de hoje.
+const schedFile = () => path.join(app.getPath('userData'), 'schedule.json');
+let sched = { days: [1, 2, 3, 4, 5], override: null };
+const dayKey = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+function loadSched() {
+  try {
+    const d = JSON.parse(fs.readFileSync(schedFile(), 'utf8'));
+    if (Array.isArray(d.days)) sched.days = [...new Set(d.days.map(Number))].filter(x => x >= 0 && x <= 6).sort();
+    if (d.override && typeof d.override.date === 'string') sched.override = { date: d.override.date, active: !!d.override.active };
+  } catch {}
+}
+function saveSched() { try { fs.writeFileSync(schedFile(), JSON.stringify(sched)); } catch {} }
+function scheduledToday() { return sched.days.includes(new Date().getDay()); }
+function isActive() {
+  return sched.override && sched.override.date === dayKey() ? sched.override.active : scheduledToday();
+}
+function schedInfo() {
+  const manual = !!sched.override && sched.override.date === dayKey();
+  return { days: sched.days, active: isActive(), scheduled: scheduledToday(), manual };
+}
+let lastActive;
+// Aplica o estado atual: liga/desliga o widget só quando o estado muda (esconder à mão continua valendo).
+function applySched(force) {
+  const a = isActive();
+  if (win && !win.isDestroyed() && (force || a !== lastActive)) { if (a) win.showInactive(); else win.hide(); }
+  lastActive = a;
+  if (tray) tray.setContextMenu(buildMenu());
+  if (win && !win.isDestroyed()) win.webContents.send('schedule', schedInfo());
+}
+// Liga/desliga só hoje; se coincidir com o dia agendado, volta ao automático.
+function setToday(active) {
+  sched.override = active === scheduledToday() ? null : { date: dayKey(), active };
+  saveSched(); applySched();
+}
+
 // Anima largura/altura da janela com easing (a janela continua centralizada e colada no topo).
 let animTimer;
 function animateTo(w, h, animate = true) {
@@ -89,7 +125,7 @@ function animateTo(w, h, animate = true) {
 function createWindow() {
   win = new BrowserWindow({
     ...dockBounds(300, 40),
-    frame: false, transparent: true, resizable: false, maximizable: false,
+    show: false, frame: false, transparent: true, resizable: false, maximizable: false,
     // Sem botão na barra de tarefas: o app vive só na bandeja do sistema (ícone perto do relógio).
     fullscreenable: false, hasShadow: false, alwaysOnTop: true, skipTaskbar: true,
     backgroundColor: '#00000000',
@@ -98,9 +134,11 @@ function createWindow() {
   win.setAlwaysOnTop(true, 'floating');
   const speed = process.env.WINDGET_SPEED || '1';
   win.loadFile(path.join(__dirname, 'index.html'), { query: { speed } });
+  win.once('ready-to-show', () => applySched(true));
 }
 
 function toggleWindow() {
+  if (!isActive()) return tray.popUpContextMenu();   // dia desligado: abre o menu, onde dá para ligar hoje
   if (win.isVisible()) win.hide(); else { win.show(); win.focus(); }
 }
 
@@ -137,7 +175,8 @@ function updateMenuItem() {
 
 function buildMenu() {
   return Menu.buildFromTemplate([
-    { label: 'Mostrar / ocultar', click: toggleWindow },
+    { label: 'Mostrar / ocultar', click: toggleWindow, enabled: isActive() },
+    { label: isActive() ? 'Ativo hoje' : scheduledToday() ? 'Ativo hoje (desligado manualmente)' : 'Ligar hoje (fora dos dias agendados)', type: 'checkbox', checked: isActive(), click: i => setToday(i.checked) },
     { label: 'Sempre no topo', type: 'checkbox', checked: alwaysOnTop, click: i => { alwaysOnTop = i.checked; win.setAlwaysOnTop(alwaysOnTop, 'floating'); win.webContents.send('ontop', alwaysOnTop); } },
     { label: 'Centralizar no monitor principal', click: resetDock },
     { type: 'separator' },
@@ -150,6 +189,7 @@ function buildMenu() {
 
 app.whenReady().then(() => {
   loadDock();
+  loadSched();
   createWindow();
   // Monitor desligado/reposicionado ou resolução alterada: reencaixa no topo.
   const redock = () => { if (win && !win.isDestroyed() && !dragTimer) { const b = win.getBounds(); applyDock(b.width, b.height); } };
@@ -161,7 +201,17 @@ app.whenReady().then(() => {
   tray.setContextMenu(buildMenu());
   tray.on('click', toggleWindow);
   initUpdater();
+  setInterval(() => applySched(), 30 * 1000);   // vira o dia → liga/desliga sozinho
+  powerMonitor.on('resume', () => applySched());
 
+  ipcMain.handle('schedule:get', schedInfo);
+  ipcMain.on('schedule:days', (_e, days) => {
+    if (!Array.isArray(days)) return;
+    sched.days = [...new Set(days.map(Number))].filter(x => x >= 0 && x <= 6).sort();
+    sched.override = null;   // mudou o agendamento: vale o novo padrão
+    saveSched(); applySched();
+  });
+  ipcMain.on('schedule:today', (_e, v) => setToday(!!v));
   ipcMain.on('resize', (_e, w, h, animate) => animateTo(Math.round(w), Math.round(h), animate !== false));
   ipcMain.on('opacity', (_e, v) => { if (win) win.setOpacity(Math.min(1, Math.max(0.3, Number(v) || 1))); });
   ipcMain.on('ontop', (_e, v) => { alwaysOnTop = !!v; win.setAlwaysOnTop(alwaysOnTop, 'floating'); tray.setContextMenu(buildMenu()); });
@@ -170,6 +220,7 @@ app.whenReady().then(() => {
   ipcMain.on('hide', () => win.hide());
   ipcMain.on('quit', () => app.quit());
   ipcMain.on('attention', () => {
+    if (!isActive()) return;
     if (!win.isVisible()) win.showInactive();
     win.setAlwaysOnTop(true, 'screen-saver');
     setTimeout(() => {
@@ -183,5 +234,5 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
+app.on('second-instance', () => { if (win) { if (!isActive()) setToday(true); win.show(); win.focus(); } });
 app.on('window-all-closed', () => app.quit());

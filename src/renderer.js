@@ -74,6 +74,9 @@
   cfg.events.forEach(e => { if (!e.id) e.id = newId(); if (!e.every) e.every = 1; });
   let ui = Object.assign(clone(DEFAULT_UI), load(UI_KEY, DEFAULT_UI));
 
+  // Dias de funcionamento (quem decide é o processo principal; aqui só espelhamos para a tela de configurações).
+  let sched = { days: [1, 2, 3, 4, 5], active: true, scheduled: true, manual: false };
+
   // ---------- Estado do timer ----------
   let segs, slots, st;
   let parked = {};   // progresso (s) de tarefas "estacionadas" por uma reordenação, por id
@@ -453,6 +456,7 @@
     event: [698, 880, 698], eventEnd: [523, 659, 784]
   };
   function announce(kind, title, body) {
+    if (!sched.active) return;   // dia desligado: sem som nem notificação
     beep(SOUNDS[kind]);
     try { new Notification(title, { body, silent: true }); } catch {}
     window.windget.attention();
@@ -978,7 +982,25 @@
     tx.append(el('b', null, 'Manter sempre no topo'), el('small', null, 'Fica acima das outras janelas'));
     top.append(svgIcon('pin'), tx, toggle(ui.onTop, v => { ui.onTop = v; save(UI_KEY, ui); window.windget.setOnTop(v); }));
     top.firstChild.style.fontSize = '18px';
-    body.append(op, top);
+    body.append(op, top, scheduleCard());
+  }
+  function scheduleCard() {
+    const card = el('div', 'card2'), head = el('div', 'head');
+    head.append(svgIcon('calendar'), el('span', null, 'Dias de funcionamento'));
+    const dd = el('div', 'dd');
+    DAYS.forEach((d, k) => {
+      const b = btn(sched.days.includes(k) ? 'on' : '', d, () => {
+        window.windget.setScheduleDays(sched.days.includes(k) ? sched.days.filter(x => x !== k) : [...sched.days, k]);
+      });
+      b.title = DAY_NAMES[k]; dd.append(b);
+    });
+    const hint = el('small', null, 'O widget só abre e avisa nesses dias.');
+    const now = el('div', 'row2');
+    const tx = el('div'); tx.style.flex = '1';
+    tx.append(el('b', null, 'Ativo hoje'), el('small', null, sched.manual ? (sched.active ? 'Ligado manualmente, só hoje' : 'Desligado manualmente, só hoje') : sched.scheduled ? 'Dia agendado' : 'Fora dos dias agendados'));
+    now.append(tx, toggle(sched.active, v => window.windget.setActiveToday(v)));
+    card.append(head, dd, hint, now);
+    return card;
   }
 
   function goTasks(msg) { edTab = 'tasks'; edDetail = null; renderEditor(); setMsg(msg, true); }
@@ -1039,6 +1061,7 @@
   });
   $('btnCancel').addEventListener('click', closeEditor);
   $('btnSave').addEventListener('click', saveEditor);
+  window.windget.onSchedule(v => { sched = v; if (editing && edTab === 'window' && !edDetail) renderEditor(); });
   window.windget.onOnTop(v => { ui.onTop = v; save(UI_KEY, ui); if (editing && edTab === 'window' && !edDetail) renderEditor(); });
 
   // ---------- Início ----------
@@ -1047,6 +1070,7 @@
   restoreTimer();
   window.windget.setOpacity(ui.opacity / 100);
   window.windget.setOnTop(ui.onTop);
+  window.windget.getSchedule().then(v => { sched = v; });
   applySize(false);
   checkLunch(); checkEvents();
   render();
