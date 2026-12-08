@@ -116,7 +116,7 @@
 
   // ---------- Timer persistente (sobrevive a fechar o app, reiniciar o PC e atualizar) ----------
   const TIMER_KEY = 'windget.timer';
-  const planSig = () => JSON.stringify({ totalMin: cfg.totalMin, tasks: cfg.tasks });
+  const planSig = () => JSON.stringify({ v: 2, totalMin: cfg.totalMin, tasks: cfg.tasks });
   function saveTimer() {
     save(TIMER_KEY, { sig: planSig(), idx: st.idx, left: st.left, phase: st.phase, parked });
   }

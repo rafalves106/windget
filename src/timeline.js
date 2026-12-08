@@ -7,8 +7,12 @@
     const totalSec = Math.round((Number(cfg.totalMin) || 0) * 60);
     const segs = [];
 
+    const slotOf = t => Math.round((totalSec * (Number(t.pct) || 0)) / sumPct);
+    let lastIdx = -1;
+    tasks.forEach((t, i) => { if (slotOf(t) > 0) lastIdx = i; });
+
     tasks.forEach((t, i) => {
-      const slot = Math.round((totalSec * (Number(t.pct) || 0)) / sumPct);
+      const slot = slotOf(t);
       const w = Math.round((Number(t.workMin) || 0) * 60);
       const b = Math.round((Number(t.breakMin) || 0) * 60);
       const first = segs.length;
@@ -17,7 +21,9 @@
       if (w <= 0 || b <= 0) {
         segs.push({ task: i, type: 'work', dur: slot });
       } else {
-        let left = slot;
+        // Entre uma tarefa e a próxima há um descanso final (parte do slot, não aumenta o dia).
+        const tail = i !== lastIdx && slot > b ? b : 0;
+        let left = slot - tail;
         while (left > 0) {
           let work = Math.min(w, left);
           left -= work;
@@ -30,6 +36,7 @@
             segs.push({ task: i, type: 'break', dur: br });
           }
         }
+        if (tail) segs.push({ task: i, type: 'break', dur: tail });
       }
       segs[segs.length - 1].taskEnd = true;
       segs[first].taskStart = true;
